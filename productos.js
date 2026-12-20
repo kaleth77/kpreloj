@@ -62,7 +62,17 @@ function crearCard(producto) {
   // Imagen puede traer varias separadas por coma: "a.jpg, b.jpg, c.jpg"
   const imagenes = listaPorComa(producto.imagen).map(n => BASE_IMG + n);
   const imgUrl = imagenes[0];
-  const colores = listaPorComa(producto.colores);
+  // Colores: "Negro, Dorado" -> cada color apunta a la foto en la misma posición
+  // (solo si hay igual cantidad de colores que de fotos).
+  // También se puede decir la foto a mano: "Negro:3" = color Negro, foto número 3.
+  const coloresRaw = listaPorComa(producto.colores);
+  const mismaCantidad = coloresRaw.length === imagenes.length;
+  const coloresInfo = coloresRaw.map((c, i) => {
+    const m = c.match(/^(.*?)\s*:\s*(\d+)$/);
+    if (m) return { label: m[1].trim(), foto: Math.min(parseInt(m[2]), imagenes.length) - 1 };
+    return { label: c, foto: mismaCantidad ? i : -1 };
+  });
+  const colores = coloresInfo.map(c => c.label);
   const precioNum = parseInt(producto.precio);
 
   // noDisponible es opcional: si tiene cualquier valor no vacío (x, ., 1, etc.) se considera marcado
@@ -138,6 +148,8 @@ function crearCard(producto) {
        </div>`
     : "";
   window.kpCards[uid].colores = colores;
+  window.kpCards[uid].fotosColor = coloresInfo.map(c => c.foto);
+  window.kpCards[uid].fotoColor = -1;
 
   // Si está marcado como no disponible, no se muestran los botones de carrito/consultar/comprar
   const bloqueAcciones = noDisponible
@@ -202,6 +214,11 @@ document.addEventListener("scroll", function (e) {
 function elegirColor(uid, i, btn) {
   const datos = window.kpCards[uid];
   datos.colorElegido = datos.colores[i];
+  datos.fotoColor = datos.fotosColor[i];
+  if (datos.fotoColor >= 0) {
+    const sl = document.getElementById(uid + "-slider");
+    if (sl) sl.scrollTo({ left: datos.fotoColor * sl.clientWidth, behavior: "smooth" });
+  }
   const wrap = document.getElementById(uid + "-colores");
   wrap.classList.remove("falta");
   wrap.querySelectorAll(".color-chip").forEach(b => b.classList.remove("activo"));
@@ -220,8 +237,9 @@ function accionCard(uid, tipo) {
   }
 
   const nombreFinal = d.colorElegido ? d.nombre + " - " + d.colorElegido : d.nombre;
-  // Se manda la foto que el cliente está viendo en ese momento
-  const imgActual = d.imagenes[indiceActual(uid)] || d.imagenes[0];
+    // Si el color tiene su foto, se manda esa; si no, la que se está viendo
+  const imgActual = (d.fotoColor >= 0 ? d.imagenes[d.fotoColor] : null)
+    || d.imagenes[indiceActual(uid)] || d.imagenes[0];
 
   if (tipo === "consultar") {
     consultar(nombreFinal, d.precioTexto, imgActual);
