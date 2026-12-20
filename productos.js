@@ -21,8 +21,48 @@ function parsearCSV(texto) {
   });
 }
 
+// ===== CSS DEL CARRUSEL Y COLORES (se inyecta solo, no hay que tocar style.css) =====
+(function () {
+  const css = `
+  .card .slider-wrap { position: relative; }
+  .card .slider { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+  .card .slider::-webkit-scrollbar { display: none; }
+  .card .slider img { flex: 0 0 100%; width: 100%; scroll-snap-align: center; cursor: zoom-in; }
+  .card .sl-btn { position: absolute; top: 50%; transform: translateY(-50%); width: 30px; height: 30px; padding: 0; margin: 0; border-radius: 50%; background: rgba(0,0,0,0.65); color: #E5B80B; border: 1px solid rgba(229,184,11,0.6); font-size: 18px; line-height: 1; display: flex; align-items: center; justify-content: center; z-index: 6; }
+  .card .sl-btn:hover { background: #E5B80B; color: #000; }
+  .card .sl-prev { left: 6px; }
+  .card .sl-next { right: 6px; }
+  .card .sl-dots { position: absolute; bottom: 8px; left: 0; right: 0; display: flex; justify-content: center; gap: 5px; z-index: 6; pointer-events: none; }
+  .card .sl-dot { width: 7px; height: 7px; border-radius: 50%; background: rgba(255,255,255,0.45); }
+  .card .sl-dot.activo { background: #E5B80B; }
+  .card .colores-wrap { padding: 0 10px 8px; }
+  .card .colores-titulo { font-size: 12px; color: #E5B80B; font-weight: 600; margin-bottom: 6px; }
+  .card .colores-lista { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
+  .card .color-chip { width: auto; margin: 0; padding: 5px 12px; font-size: 12px; font-weight: 600; background: transparent; color: #E5B80B; border: 1px solid rgba(229,184,11,0.5); border-radius: 20px; }
+  .card .color-chip:hover { background: rgba(229,184,11,0.15); color: #E5B80B; }
+  .card .color-chip.activo { background: #E5B80B; color: #1a1400; }
+  .card .colores-wrap.falta .color-chip { border-color: #ff6b6b; }
+  `;
+  const st = document.createElement("style");
+  st.textContent = css;
+  document.head.appendChild(st);
+})();
+
+// ===== DATOS DE CADA CARD (para no meter textos raros dentro del onclick) =====
+window.kpCards = window.kpCards || {};
+let kpContador = 0;
+
+function listaPorComa(texto) {
+  return (texto || "").split(",").map(x => x.trim()).filter(x => x !== "");
+}
+
 function crearCard(producto) {
-  const imgUrl = BASE_IMG + producto.imagen;
+  const uid = "kp" + (++kpContador);
+
+  // Imagen puede traer varias separadas por coma: "a.jpg, b.jpg, c.jpg"
+  const imagenes = listaPorComa(producto.imagen).map(n => BASE_IMG + n);
+  const imgUrl = imagenes[0];
+  const colores = listaPorComa(producto.colores);
   const precioNum = parseInt(producto.precio);
 
   // noDisponible es opcional: si tiene cualquier valor no vacío (x, ., 1, etc.) se considera marcado
@@ -42,8 +82,16 @@ function crearCard(producto) {
   const precioRebajaFormato = tieneRebaja ? "$" + precioRebajaNum.toLocaleString('es-CO') : "";
 
   const descripcion = (producto.descripcion || "").trim();
-  // ID único para el checkbox de "ver más" (basado en nombre+imagen para evitar colisiones)
-  const descId = "desc_" + (producto.nombre + producto.imagen).replace(/[^a-zA-Z0-9]/g, "");
+  // ID único para el checkbox de "ver más"
+  const descId = "desc_" + uid;
+
+  window.kpCards[uid] = {
+    nombre: producto.nombre,
+    precioCobrar: precioCobrar,
+    precioTexto: tieneRebaja ? precioRebajaFormato : precioFormato,
+    imagenes: imagenes,
+    colorElegido: ""
+  };
 
   const bloquePrecio = tieneRebaja
     ? `<div class="precio-rebaja-wrap">
@@ -66,8 +114,30 @@ function crearCard(producto) {
         : `<p class="descripcion-producto descripcion-corta">${descripcion}</p>`)
     : "";
 
-  const precioTextoWA = tieneRebaja ? precioRebajaFormato : precioFormato;
-  const nombreEscapado = producto.nombre.replace(/'/g, "\\'");
+  // Carrusel: si hay 1 sola imagen se ve igual que antes (sin flechas ni puntos)
+  const varias = imagenes.length > 1;
+  const bloqueImagenes = `
+    <div class="slider-wrap">
+      <div class="slider" id="${uid}-slider">
+        ${imagenes.map(u => `<img src="${u}" loading="lazy" onclick="abrirImagen(this)" alt="${producto.nombre}">`).join("")}
+      </div>
+      ${varias ? `
+        <button type="button" class="sl-btn sl-prev" onclick="deslizar('${uid}', -1)" aria-label="Anterior">&#10094;</button>
+        <button type="button" class="sl-btn sl-next" onclick="deslizar('${uid}', 1)" aria-label="Siguiente">&#10095;</button>
+        <div class="sl-dots" id="${uid}-dots">
+          ${imagenes.map((_, i) => `<span class="sl-dot${i === 0 ? ' activo' : ''}"></span>`).join("")}
+        </div>` : ""}
+    </div>`;
+
+  const bloqueColores = (colores.length > 0 && !noDisponible)
+    ? `<div class="colores-wrap" id="${uid}-colores">
+         <div class="colores-titulo">Elige tu color:</div>
+         <div class="colores-lista">
+           ${colores.map((c, i) => `<button type="button" class="color-chip" onclick="elegirColor('${uid}', ${i}, this)">${c}</button>`).join("")}
+         </div>
+       </div>`
+    : "";
+  window.kpCards[uid].colores = colores;
 
   // Si está marcado como no disponible, no se muestran los botones de carrito/consultar/comprar
   const bloqueAcciones = noDisponible
@@ -75,16 +145,13 @@ function crearCard(producto) {
         <span class="texto-no-disponible">No disponible</span>
       </div>`
     : `<div class="acciones-card">
-        <a href="#" class="precio"
-          onclick="agregarAlCarrito('${nombreEscapado}', ${precioCobrar}, '${imgUrl}'); return false;">
+        <a href="#" class="precio" onclick="accionCard('${uid}', 'carrito'); return false;">
           🛒 Agregar al carrito
         </a>
-        <a href="#" class="btn-consultar"
-          onclick="consultar('${nombreEscapado}', '${precioTextoWA}', '${imgUrl}'); return false;">
+        <a href="#" class="btn-consultar" onclick="accionCard('${uid}', 'consultar'); return false;">
           💬 Preguntar por producto
         </a>
-        <a href="#" class="btn-comprar"
-          onclick="agregarAlCarrito('${nombreEscapado}', ${precioCobrar}, '${imgUrl}'); comprarWhatsApp(); return false;">
+        <a href="#" class="btn-comprar" onclick="accionCard('${uid}', 'comprar'); return false;">
           🛍️ Comprar ya
         </a>
       </div>`;
@@ -93,13 +160,76 @@ function crearCard(producto) {
     <div class="card${noDisponible ? ' card-no-disponible' : ''}">
       ${badgeOferta}
       ${badgeNoDisponible}
-      <img src="${imgUrl}" onclick="abrirImagen(this)" alt="${producto.nombre}">
+      ${bloqueImagenes}
       <h3>${producto.nombre}</h3>
       ${bloqueDescripcion}
       ${bloquePrecio}
+      ${bloqueColores}
       ${bloqueAcciones}
     </div>
   `;
+}
+
+// ===== FUNCIONES DEL CARRUSEL =====
+function indiceActual(uid) {
+  const sl = document.getElementById(uid + "-slider");
+  if (!sl || !sl.clientWidth) return 0;
+  return Math.round(sl.scrollLeft / sl.clientWidth);
+}
+
+function deslizar(uid, dir) {
+  const sl = document.getElementById(uid + "-slider");
+  const total = window.kpCards[uid].imagenes.length;
+  if (!sl) return;
+  let i = indiceActual(uid) + dir;
+  if (i >= total) i = 0;          // da la vuelta al final
+  if (i < 0) i = total - 1;       // y al principio
+  sl.scrollTo({ left: i * sl.clientWidth, behavior: "smooth" });
+}
+
+// Actualiza los puntos cuando se desliza con el dedo o con las flechas
+document.addEventListener("scroll", function (e) {
+  const sl = e.target;
+  if (!sl || !sl.classList || !sl.classList.contains("slider")) return;
+  const uid = sl.id.replace("-slider", "");
+  const dots = document.getElementById(uid + "-dots");
+  if (!dots) return;
+  const i = Math.round(sl.scrollLeft / sl.clientWidth);
+  Array.from(dots.children).forEach((d, n) => d.classList.toggle("activo", n === i));
+}, true);
+
+// ===== COLORES Y ACCIONES =====
+function elegirColor(uid, i, btn) {
+  const datos = window.kpCards[uid];
+  datos.colorElegido = datos.colores[i];
+  const wrap = document.getElementById(uid + "-colores");
+  wrap.classList.remove("falta");
+  wrap.querySelectorAll(".color-chip").forEach(b => b.classList.remove("activo"));
+  btn.classList.add("activo");
+}
+
+function accionCard(uid, tipo) {
+  const d = window.kpCards[uid];
+
+  // Si el producto tiene colores, hay que elegir uno (para carrito y comprar)
+  if (d.colores.length > 0 && d.colorElegido === "" && tipo !== "consultar") {
+    const wrap = document.getElementById(uid + "-colores");
+    if (wrap) wrap.classList.add("falta");
+    alert("Elige un color primero 🎨");
+    return;
+  }
+
+  const nombreFinal = d.colorElegido ? d.nombre + " - " + d.colorElegido : d.nombre;
+  // Se manda la foto que el cliente está viendo en ese momento
+  const imgActual = d.imagenes[indiceActual(uid)] || d.imagenes[0];
+
+  if (tipo === "consultar") {
+    consultar(nombreFinal, d.precioTexto, imgActual);
+    return;
+  }
+
+  agregarAlCarrito(nombreFinal, d.precioCobrar, imgActual);
+  if (tipo === "comprar") comprarWhatsApp();
 }
 
 function cargarProductos(categoria) {
