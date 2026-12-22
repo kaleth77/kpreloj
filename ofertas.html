@@ -93,9 +93,8 @@
         const todos = parsearCSV(csv);
 
         const ofertas = todos.filter(p => {
-          const noDisponible = p.noDisponible && p.noDisponible.trim() !== "";
           const tieneRebaja = productoTieneOferta(p);
-          return p.nombre && p.imagen && tieneRebaja && !noDisponible;
+          return p.nombre && p.imagen && tieneRebaja;
         });
 
         if (ofertas.length === 0) {
