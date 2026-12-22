@@ -94,12 +94,7 @@
 
         const ofertas = todos.filter(p => {
           const noDisponible = p.noDisponible && p.noDisponible.trim() !== "";
-          const precioNum = parseInt(p.precio);
-          const tieneRebaja = p.precioRebaja
-            && p.precioRebaja.trim() !== ""
-            && !isNaN(parseInt(p.precioRebaja))
-            && parseInt(p.precioRebaja) > 0
-            && parseInt(p.precioRebaja) < precioNum;
+          const tieneRebaja = productoTieneOferta(p);
           return p.nombre && p.imagen && tieneRebaja && !noDisponible;
         });
 
