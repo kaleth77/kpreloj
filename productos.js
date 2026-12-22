@@ -56,119 +56,98 @@ function listaPorComa(texto) {
   return (texto || "").split(",").map(x => x.trim()).filter(x => x !== "");
 }
 
-function crearCard(producto) {
-  const uid = "kp" + (++kpContador);
+// Separa por un símbolo pero CONSERVA los huecos vacíos ("a,,c" -> ["a","","c"])
+function listaConHuecos(texto, sep) {
+  return (texto || "").split(sep).map(x => x.trim());
+}
 
-  // Imagen puede traer varias separadas por coma: "a.jpg, b.jpg, c.jpg"
-  const imagenes = listaPorComa(producto.imagen).map(n => BASE_IMG + n);
-  const imgUrl = imagenes[0];
-  // Colores: "Negro, Dorado" -> cada color apunta a la foto en la misma posición
-  // (solo si hay igual cantidad de colores que de fotos).
-  // También se puede decir la foto a mano: "Negro:3" = color Negro, foto número 3.
-  const coloresRaw = listaPorComa(producto.colores);
-  const mismaCantidad = coloresRaw.length === imagenes.length;
-  const coloresInfo = coloresRaw.map((c, i) => {
-    const m = c.match(/^(.*?)\s*:\s*(\d+)$/);
-    if (m) return { label: m[1].trim(), foto: Math.min(parseInt(m[2]), imagenes.length) - 1 };
-    return { label: c, foto: mismaCantidad ? i : -1 };
-  });
-  const colores = coloresInfo.map(c => c.label);
-  // Precio por foto: si "precio" trae varios valores por coma y hay uno por cada foto,
-  // cada foto tiene su propio precio (y su propio nombre si "nombre" también viene por coma).
-  const preciosFoto = listaPorComa(producto.precio).map(n => parseInt(n));
-  const variantes = imagenes.length > 1
-    && preciosFoto.length === imagenes.length
-    && preciosFoto.every(n => !isNaN(n));
-  let nombresFoto = [];
-  if (variantes) {
-    const nn = listaPorComa(producto.nombre);
-    nombresFoto = nn.length === imagenes.length ? nn : imagenes.map(() => producto.nombre);
-  }
-  const nombreInicial = variantes ? nombresFoto[0] : producto.nombre;
-  const precioNum = variantes ? preciosFoto[0] : parseInt(producto.precio);
+// Lee un producto y devuelve los datos de cada foto.
+// - Producto normal: una sola "ficha" (precio, rebaja y descripción de toda la card).
+// - Producto con precio por foto (precios por coma = cantidad de fotos): una ficha por foto.
+//     nombre:       "A, B, C"        (opcional, si trae uno solo se repite)
+//     precio:       "85000, 95000, 130000"
+//     precioRebaja: "70000, , 120000" (hueco vacío = esa foto sin oferta)
+//     descripcion:  "desc 1 | | desc 3" (separadas por | porque la descripción puede llevar comas)
+function leerFotos(producto) {
+  const nombresImg = listaPorComa(producto.imagen);
+  const precios = listaPorComa(producto.precio).map(n => parseInt(n));
+  const variantes = nombresImg.length > 1
+    && precios.length === nombresImg.length
+    && precios.every(n => !isNaN(n));
 
-  // noDisponible es opcional: si tiene cualquier valor no vacío (x, ., 1, etc.) se considera marcado
-  const noDisponible = producto.noDisponible && producto.noDisponible.trim() !== "";
-
-  // precioRebaja es opcional: si viene vacío, null o no es un número válido, no hay oferta
-  const tieneRebaja = !variantes
-    && producto.precioRebaja
-    && producto.precioRebaja.trim() !== ""
-    && !isNaN(parseInt(producto.precioRebaja))
-    && parseInt(producto.precioRebaja) > 0
-    && parseInt(producto.precioRebaja) < precioNum;
-
-  const precioRebajaNum = tieneRebaja ? parseInt(producto.precioRebaja) : null;
-  const precioCobrar = tieneRebaja ? precioRebajaNum : precioNum;
-
-  const precioFormato = "$" + precioNum.toLocaleString('es-CO');
-  const precioRebajaFormato = tieneRebaja ? "$" + precioRebajaNum.toLocaleString('es-CO') : "";
-
-  const descripcion = (producto.descripcion || "").trim();
-  // ID único para el checkbox de "ver más"
-  const descId = "desc_" + uid;
-
-  window.kpCards[uid] = {
-    nombre: nombreInicial,
-    variantes: variantes,
-    nombres: nombresFoto,
-    precios: preciosFoto,
-    precioCobrar: precioCobrar,
-    precioTexto: tieneRebaja ? precioRebajaFormato : precioFormato,
-    imagenes: imagenes,
-    colorElegido: ""
+  const rebajaValida = (txt, precio) => {
+    const r = parseInt(txt);
+    return (!isNaN(r) && r > 0 && r < precio) ? r : null;
   };
 
-  const bloquePrecio = tieneRebaja
+  if (!variantes) {
+    const precio = parseInt(producto.precio);
+    return {
+      variantes: false,
+      fotos: [{
+        nombre: producto.nombre,
+        precio: precio,
+        rebaja: rebajaValida(producto.precioRebaja, precio),
+        desc: (producto.descripcion || "").trim(),
+        noDisp: (producto.noDisponible || "").trim() !== ""
+      }]
+    };
+  }
+
+  const nn = listaPorComa(producto.nombre);
+  const rr = listaConHuecos(producto.precioRebaja, ",");
+  const dd = listaConHuecos(producto.descripcion, "|");
+  // noDisponible: con comas = por foto ("x, , x"); un solo valor sin comas = toda la card
+  const ndRaw = (producto.noDisponible || "").trim();
+  const nd = listaConHuecos(ndRaw, ",");
+  const ndTodas = ndRaw !== "" && ndRaw.indexOf(",") === -1;
+  return {
+    variantes: true,
+    fotos: precios.map((precio, i) => ({
+      nombre: nn.length === nombresImg.length ? nn[i] : producto.nombre,
+      precio: precio,
+      rebaja: rebajaValida(rr[i], precio),
+      desc: dd[i] || "",
+      noDisp: ndTodas || (nd[i] || "") !== ""
+    }))
+  };
+}
+
+// ¿Tiene alguna oferta activa? (para ofertas.html)
+function productoTieneOferta(producto) {
+  return leerFotos(producto).fotos.some(f => f.rebaja !== null && !f.noDisp);
+}
+
+// Precios que de verdad se cobran (para los filtros de precio)
+function preciosEfectivos(producto) {
+  return leerFotos(producto).fotos.map(f => f.rebaja !== null ? f.rebaja : f.precio);
+}
+
+const fmtPrecio = n => "$" + n.toLocaleString('es-CO');
+
+function htmlPrecio(f) {
+  return f.rebaja !== null
     ? `<div class="precio-rebaja-wrap">
-         <span class="precio-original-tachado">${precioFormato}</span>
-         <span class="precio-valor precio-oferta">${precioRebajaFormato}</span>
+         <span class="precio-original-tachado">${fmtPrecio(f.precio)}</span>
+         <span class="precio-valor precio-oferta">${fmtPrecio(f.rebaja)}</span>
        </div>`
-    : `<div class="precio-valor" id="${uid}-precio">${precioFormato}</div>`;
+    : `<div class="precio-valor">${fmtPrecio(f.precio)}</div>`;
+}
 
-  const badgeOferta = tieneRebaja ? `<span class="badge-oferta">OFERTA</span>` : "";
-  const badgeNoDisponible = noDisponible ? `<span class="badge-no-disponible">NO DISPONIBLE</span>` : "";
-
-  const bloqueDescripcion = descripcion
-    ? (descripcion.length > 60
-        ? `<input type="checkbox" id="${descId}" class="desc-toggle-check">
-           <div class="descripcion-wrap">
-             <p class="descripcion-producto">${descripcion}</p>
-             <label for="${descId}" class="desc-ver-mas">Ver más</label>
-             <label for="${descId}" class="desc-ver-menos">Ver menos</label>
-           </div>`
-        : `<p class="descripcion-producto descripcion-corta">${descripcion}</p>`)
-    : "";
-
-  // Carrusel: si hay 1 sola imagen se ve igual que antes (sin flechas ni puntos)
-  const varias = imagenes.length > 1;
-  const bloqueImagenes = `
-    <div class="slider-wrap">
-      <div class="slider" id="${uid}-slider">
-        ${imagenes.map((u, i) => `<img src="${u}" loading="lazy" onclick="abrirImagen(this)" alt="${variantes ? nombresFoto[i] : producto.nombre}">`).join("")}
-      </div>
-      ${varias ? `
-        <button type="button" class="sl-btn sl-prev" onclick="deslizar('${uid}', -1)" aria-label="Anterior">&#10094;</button>
-        <button type="button" class="sl-btn sl-next" onclick="deslizar('${uid}', 1)" aria-label="Siguiente">&#10095;</button>
-        <div class="sl-dots" id="${uid}-dots">
-          ${imagenes.map((_, i) => `<span class="sl-dot${i === 0 ? ' activo' : ''}"></span>`).join("")}
-        </div>` : ""}
-    </div>`;
-
-  const bloqueColores = (colores.length > 0 && !noDisponible)
-    ? `<div class="colores-wrap" id="${uid}-colores">
-         <div class="colores-titulo">Elige tu color:</div>
-         <div class="colores-lista">
-           ${colores.map((c, i) => `<button type="button" class="color-chip" onclick="elegirColor('${uid}', ${i}, this)">${c}</button>`).join("")}
-         </div>
+function htmlDescripcion(desc, id) {
+  if (!desc) return "";
+  return desc.length > 60
+    ? `<input type="checkbox" id="${id}" class="desc-toggle-check">
+       <div class="descripcion-wrap">
+         <p class="descripcion-producto">${desc}</p>
+         <label for="${id}" class="desc-ver-mas">Ver más</label>
+         <label for="${id}" class="desc-ver-menos">Ver menos</label>
        </div>`
-    : "";
-  window.kpCards[uid].colores = colores;
-  window.kpCards[uid].fotosColor = coloresInfo.map(c => c.foto);
-  window.kpCards[uid].fotoColor = -1;
+    : `<p class="descripcion-producto descripcion-corta">${desc}</p>`;
+}
 
-  // Si está marcado como no disponible, no se muestran los botones de carrito/consultar/comprar
-  const bloqueAcciones = noDisponible
+function htmlAcciones(uid, noDisp) {
+  return noDisp
     ? `<div class="acciones-card">
         <span class="texto-no-disponible">No disponible</span>
       </div>`
@@ -183,17 +162,90 @@ function crearCard(producto) {
           🛍️ Comprar ya
         </a>
       </div>`;
+}
+
+function crearCard(producto) {
+  const uid = "kp" + (++kpContador);
+
+  // Imagen puede traer varias separadas por coma: "a.jpg, b.jpg, c.jpg"
+  const imagenes = listaPorComa(producto.imagen).map(n => BASE_IMG + n);
+
+  // Colores: "Negro, Dorado" -> cada color apunta a la foto en la misma posición
+  // (solo si hay igual cantidad de colores que de fotos).
+  // También se puede decir la foto a mano: "Negro:3" = color Negro, foto número 3.
+  const coloresRaw = listaPorComa(producto.colores);
+  const mismaCantidad = coloresRaw.length === imagenes.length;
+  const coloresInfo = coloresRaw.map((c, i) => {
+    const m = c.match(/^(.*?)\s*:\s*(\d+)$/);
+    if (m) return { label: m[1].trim(), foto: Math.min(parseInt(m[2]), imagenes.length) - 1 };
+    return { label: c, foto: mismaCantidad ? i : -1 };
+  });
+  const colores = coloresInfo.map(c => c.label);
+
+  // Datos de cada foto (precio, oferta, descripción)
+  const lectura = leerFotos(producto);
+  const variantes = lectura.variantes;
+  const fotos = lectura.fotos;
+  const f0 = fotos[0];
+
+  // noDisponible es opcional: cualquier valor no vacío (x, ., 1, etc.) lo marca.
+  // En cards con varias fotos puede ir por foto: "x, , x"
+  const noDisponible = f0.noDisp;
+
+  window.kpCards[uid] = {
+    nombre: f0.nombre,
+    variantes: variantes,
+    fotos: fotos,
+    idxVar: 0,
+    precioCobrar: f0.rebaja !== null ? f0.rebaja : f0.precio,
+    precioTexto: fmtPrecio(f0.rebaja !== null ? f0.rebaja : f0.precio),
+    imagenes: imagenes,
+    colorElegido: ""
+  };
+
+  const badgeOferta = `<span class="badge-oferta" id="${uid}-badge"${f0.rebaja !== null ? "" : ' style="display:none"'}>OFERTA</span>`;
+  const badgeNoDisponible = `<span class="badge-no-disponible" id="${uid}-badgend"${noDisponible ? "" : ' style="display:none"'}>NO DISPONIBLE</span>`;
+
+  // Carrusel: si hay 1 sola imagen se ve igual que antes (sin flechas ni puntos)
+  const varias = imagenes.length > 1;
+  const bloqueImagenes = `
+    <div class="slider-wrap">
+      <div class="slider" id="${uid}-slider">
+        ${imagenes.map((u, i) => `<img src="${u}" loading="lazy" onclick="abrirImagen(this)" alt="${variantes ? fotos[i].nombre : producto.nombre}">`).join("")}
+      </div>
+      ${varias ? `
+        <button type="button" class="sl-btn sl-prev" onclick="deslizar('${uid}', -1)" aria-label="Anterior">&#10094;</button>
+        <button type="button" class="sl-btn sl-next" onclick="deslizar('${uid}', 1)" aria-label="Siguiente">&#10095;</button>
+        <div class="sl-dots" id="${uid}-dots">
+          ${imagenes.map((_, i) => `<span class="sl-dot${i === 0 ? ' activo' : ''}"></span>`).join("")}
+        </div>` : ""}
+    </div>`;
+
+  const bloqueColores = colores.length > 0
+    ? `<div class="colores-wrap" id="${uid}-colores"${noDisponible ? ' style="display:none"' : ''}>
+         <div class="colores-titulo">Elige tu color:</div>
+         <div class="colores-lista">
+           ${colores.map((c, i) => `<button type="button" class="color-chip" onclick="elegirColor('${uid}', ${i}, this)">${c}</button>`).join("")}
+         </div>
+       </div>`
+    : "";
+  window.kpCards[uid].colores = colores;
+  window.kpCards[uid].fotosColor = coloresInfo.map(c => c.foto);
+  window.kpCards[uid].fotoColor = -1;
+
+  // Si está marcado como no disponible, no se muestran los botones de carrito/consultar/comprar
+  const bloqueAcciones = htmlAcciones(uid, noDisponible);
 
   return `
-    <div class="card${noDisponible ? ' card-no-disponible' : ''}">
+    <div class="card${noDisponible ? ' card-no-disponible' : ''}" id="${uid}-card">
       ${badgeOferta}
       ${badgeNoDisponible}
       ${bloqueImagenes}
-      <h3 id="${uid}-titulo">${nombreInicial}</h3>
-      ${bloqueDescripcion}
-      ${bloquePrecio}
+      <h3 id="${uid}-titulo">${f0.nombre}</h3>
+      <div id="${uid}-desc">${htmlDescripcion(f0.desc, "desc_" + uid + "_0")}</div>
+      <div id="${uid}-precio">${htmlPrecio(f0)}</div>
       ${bloqueColores}
-      ${bloqueAcciones}
+      <div id="${uid}-acc">${bloqueAcciones}</div>
     </div>
   `;
 }
@@ -215,18 +267,33 @@ function deslizar(uid, dir) {
   sl.scrollTo({ left: i * sl.clientWidth, behavior: "smooth" });
 }
 
-// Si la card tiene precio/nombre por foto, los cambia según la foto que se ve
+// Si la card tiene datos por foto, cambia nombre, precio, oferta y descripción según la foto que se ve
 function sincronizarVariante(uid) {
   const d = window.kpCards[uid];
   if (!d || !d.variantes) return;
   const i = Math.min(Math.max(indiceActual(uid), 0), d.imagenes.length - 1);
-  d.nombre = d.nombres[i];
-  d.precioCobrar = d.precios[i];
-  d.precioTexto = "$" + d.precios[i].toLocaleString('es-CO');
+  if (i === d.idxVar) return;
+  d.idxVar = i;
+  const f = d.fotos[i];
+  d.nombre = f.nombre;
+  d.precioCobrar = f.rebaja !== null ? f.rebaja : f.precio;
+  d.precioTexto = fmtPrecio(d.precioCobrar);
   const t = document.getElementById(uid + "-titulo");
   const pr = document.getElementById(uid + "-precio");
-  if (t) t.textContent = d.nombre;
-  if (pr) pr.textContent = d.precioTexto;
+  const de = document.getElementById(uid + "-desc");
+  const bd = document.getElementById(uid + "-badge");
+  if (t) t.textContent = f.nombre;
+  if (pr) pr.innerHTML = htmlPrecio(f);
+  if (de) de.innerHTML = htmlDescripcion(f.desc, "desc_" + uid + "_" + i);
+  if (bd) bd.style.display = f.rebaja !== null ? "" : "none";
+  const card = document.getElementById(uid + "-card");
+  const bn = document.getElementById(uid + "-badgend");
+  const ac = document.getElementById(uid + "-acc");
+  const co = document.getElementById(uid + "-colores");
+  if (card) card.classList.toggle("card-no-disponible", f.noDisp);
+  if (bn) bn.style.display = f.noDisp ? "" : "none";
+  if (ac) ac.innerHTML = htmlAcciones(uid, f.noDisp);
+  if (co) co.style.display = f.noDisp ? "none" : "";
 }
 
 // Actualiza los puntos cuando se desliza con el dedo o con las flechas
@@ -354,25 +421,13 @@ function aplicarFiltros() {
 
     const coincideNombre = nombre.includes(texto);
 
-    // Usar precio de rebaja si existe; si no, precio normal
-    const tieneRebaja =
-      producto.precioRebaja &&
-      producto.precioRebaja.trim() !== "" &&
-      !isNaN(parseInt(producto.precioRebaja)) &&
-      parseInt(producto.precioRebaja) > 0 &&
-      parseInt(producto.precioRebaja) < parseInt(producto.precio);
+    // Precio que se cobra (rebaja si existe). Si tiene precio por foto, basta con que una foto entre en el rango
+    const coincidePrecio = preciosEfectivos(producto).some(precio =>
+      (precioMin === null || precio >= precioMin) &&
+      (precioMax === null || precio <= precioMax)
+    );
 
-    const precio = tieneRebaja
-      ? parseInt(producto.precioRebaja)
-      : parseInt(producto.precio);
-
-    const coincideMin =
-      precioMin === null || precio >= precioMin;
-
-    const coincideMax =
-      precioMax === null || precio <= precioMax;
-
-    return coincideNombre && coincideMin && coincideMax;
+    return coincideNombre && coincidePrecio;
   });
 
   mostrarProductos(filtrados);
