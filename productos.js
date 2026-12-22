@@ -73,13 +73,26 @@ function crearCard(producto) {
     return { label: c, foto: mismaCantidad ? i : -1 };
   });
   const colores = coloresInfo.map(c => c.label);
-  const precioNum = parseInt(producto.precio);
+  // Precio por foto: si "precio" trae varios valores por coma y hay uno por cada foto,
+  // cada foto tiene su propio precio (y su propio nombre si "nombre" también viene por coma).
+  const preciosFoto = listaPorComa(producto.precio).map(n => parseInt(n));
+  const variantes = imagenes.length > 1
+    && preciosFoto.length === imagenes.length
+    && preciosFoto.every(n => !isNaN(n));
+  let nombresFoto = [];
+  if (variantes) {
+    const nn = listaPorComa(producto.nombre);
+    nombresFoto = nn.length === imagenes.length ? nn : imagenes.map(() => producto.nombre);
+  }
+  const nombreInicial = variantes ? nombresFoto[0] : producto.nombre;
+  const precioNum = variantes ? preciosFoto[0] : parseInt(producto.precio);
 
   // noDisponible es opcional: si tiene cualquier valor no vacío (x, ., 1, etc.) se considera marcado
   const noDisponible = producto.noDisponible && producto.noDisponible.trim() !== "";
 
   // precioRebaja es opcional: si viene vacío, null o no es un número válido, no hay oferta
-  const tieneRebaja = producto.precioRebaja
+  const tieneRebaja = !variantes
+    && producto.precioRebaja
     && producto.precioRebaja.trim() !== ""
     && !isNaN(parseInt(producto.precioRebaja))
     && parseInt(producto.precioRebaja) > 0
@@ -96,7 +109,10 @@ function crearCard(producto) {
   const descId = "desc_" + uid;
 
   window.kpCards[uid] = {
-    nombre: producto.nombre,
+    nombre: nombreInicial,
+    variantes: variantes,
+    nombres: nombresFoto,
+    precios: preciosFoto,
     precioCobrar: precioCobrar,
     precioTexto: tieneRebaja ? precioRebajaFormato : precioFormato,
     imagenes: imagenes,
@@ -108,7 +124,7 @@ function crearCard(producto) {
          <span class="precio-original-tachado">${precioFormato}</span>
          <span class="precio-valor precio-oferta">${precioRebajaFormato}</span>
        </div>`
-    : `<div class="precio-valor">${precioFormato}</div>`;
+    : `<div class="precio-valor" id="${uid}-precio">${precioFormato}</div>`;
 
   const badgeOferta = tieneRebaja ? `<span class="badge-oferta">OFERTA</span>` : "";
   const badgeNoDisponible = noDisponible ? `<span class="badge-no-disponible">NO DISPONIBLE</span>` : "";
@@ -129,7 +145,7 @@ function crearCard(producto) {
   const bloqueImagenes = `
     <div class="slider-wrap">
       <div class="slider" id="${uid}-slider">
-        ${imagenes.map(u => `<img src="${u}" loading="lazy" onclick="abrirImagen(this)" alt="${producto.nombre}">`).join("")}
+        ${imagenes.map((u, i) => `<img src="${u}" loading="lazy" onclick="abrirImagen(this)" alt="${variantes ? nombresFoto[i] : producto.nombre}">`).join("")}
       </div>
       ${varias ? `
         <button type="button" class="sl-btn sl-prev" onclick="deslizar('${uid}', -1)" aria-label="Anterior">&#10094;</button>
@@ -173,7 +189,7 @@ function crearCard(producto) {
       ${badgeOferta}
       ${badgeNoDisponible}
       ${bloqueImagenes}
-      <h3>${producto.nombre}</h3>
+      <h3 id="${uid}-titulo">${nombreInicial}</h3>
       ${bloqueDescripcion}
       ${bloquePrecio}
       ${bloqueColores}
@@ -199,6 +215,20 @@ function deslizar(uid, dir) {
   sl.scrollTo({ left: i * sl.clientWidth, behavior: "smooth" });
 }
 
+// Si la card tiene precio/nombre por foto, los cambia según la foto que se ve
+function sincronizarVariante(uid) {
+  const d = window.kpCards[uid];
+  if (!d || !d.variantes) return;
+  const i = Math.min(Math.max(indiceActual(uid), 0), d.imagenes.length - 1);
+  d.nombre = d.nombres[i];
+  d.precioCobrar = d.precios[i];
+  d.precioTexto = "$" + d.precios[i].toLocaleString('es-CO');
+  const t = document.getElementById(uid + "-titulo");
+  const pr = document.getElementById(uid + "-precio");
+  if (t) t.textContent = d.nombre;
+  if (pr) pr.textContent = d.precioTexto;
+}
+
 // Actualiza los puntos cuando se desliza con el dedo o con las flechas
 document.addEventListener("scroll", function (e) {
   const sl = e.target;
@@ -208,6 +238,7 @@ document.addEventListener("scroll", function (e) {
   if (!dots) return;
   const i = Math.round(sl.scrollLeft / sl.clientWidth);
   Array.from(dots.children).forEach((d, n) => d.classList.toggle("activo", n === i));
+  sincronizarVariante(uid);
 }, true);
 
 // ===== COLORES Y ACCIONES =====
@@ -226,6 +257,7 @@ function elegirColor(uid, i, btn) {
 }
 
 function accionCard(uid, tipo) {
+  sincronizarVariante(uid);
   const d = window.kpCards[uid];
 
   // Si el producto tiene colores, hay que elegir uno (para carrito y comprar)
